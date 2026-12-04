@@ -399,4 +399,10 @@ def advanced_hiring():
     return jsonify({"results": results})
 
 if __name__ == '__main__':
-    app.run(debug=True, host='0.0.0.0', port=8000)
+    # Debug mode exposes the Werkzeug console, so it stays off unless asked for,
+    # and the dev server binds to localhost only.
+    app.run(
+        debug=os.environ.get("FLASK_DEBUG") == "1",
+        host=os.environ.get("HOST", "127.0.0.1"),
+        port=int(os.environ.get("PORT", "8000")),
+    )
