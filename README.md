@@ -78,5 +78,24 @@ counterfactual outputs lack a candidate identifier for reliably joining
 them to employment labels, and the historical evaluation scripts use
 positional joins for that step. The saved reasoning-prompt run contains
 only negative predictions. Those artifacts do not establish a reduction
-in bias or preserved decision accuracy. Labeled, aligned predictions and
-a validated decision parser are needed for a comparable rerun.
+in bias or preserved decision accuracy. Compare runs only when they carry aligned labels and a common model and input
+sample. Employment status is a survey proxy with limited relevance to hiring
+qualifications.
+
+Recompute per-group metrics from the recorded reasoning-prompt CSV without
+calling Ollama or overwriting the group project outputs:
+
+```sh
+python -m bias_mitigation_2.bias_evaluation predictions_output/ollama_predictions_cot.csv
+```
+
+The report shows sample counts and positive decisions. A blank rate means
+its denominator is zero. To generate a fresh exploratory run, install
+`ollama`, `pandas` and `tqdm`, pull the chosen Ollama model, then run:
+
+```sh
+python -m bias_mitigation_2.cot_prompting --model mistral --output /tmp/cot-predictions.csv
+```
+
+A missing or ambiguous final decision stops the run before it writes the
+output CSV.
