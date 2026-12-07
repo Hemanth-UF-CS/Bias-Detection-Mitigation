@@ -2,14 +2,12 @@ import os
 import csv
 import json
 import re
+from pathlib import Path
 import numpy as np
-import pandas as pd
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 import requests
 from lime.lime_text import LimeTextExplainer
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
 
 app = Flask(__name__)
 CORS(app)
@@ -17,31 +15,65 @@ CORS(app)
 # Configuration
 OLLAMA_API_URL = "http://localhost:11434/api/generate"
 DEFAULT_MODEL = "llama3.2"
-CSV_PATH = "candidates_small.csv"
+CSV_PATH = Path(__file__).with_name("candidates_small.csv")
 
 # Load candidates data
 def load_candidates():
     if not os.path.exists(CSV_PATH):
         return []
     
-    with open(CSV_PATH, 'r') as file:
+    with open(CSV_PATH, newline="", encoding="utf-8") as file:
         reader = csv.DictReader(file)
         return list(reader)
 
-# Function to generate response from Ollama
+class OllamaError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+@app.errorhandler(OllamaError)
+def handle_ollama_error(error):
+    return jsonify({"error": str(error)}), error.status
+
+
 def get_ollama_response(prompt, model=DEFAULT_MODEL):
-    response = requests.post(
-        OLLAMA_API_URL,
-        json={
-            "model": model,
-            "prompt": prompt,
-            "stream": False
-        }
-    )
-    if response.status_code == 200:
-        return response.json()["response"]
-    else:
-        return f"Error: {response.status_code}, {response.text}"
+    try:
+        response = requests.post(
+            OLLAMA_API_URL,
+            json={"model": model, "prompt": prompt, "stream": False},
+            timeout=(3.05, 45),
+        )
+        response.raise_for_status()
+    except requests.Timeout as exc:
+        raise OllamaError(504, "Ollama timed out") from exc
+    except requests.RequestException as exc:
+        raise OllamaError(502, "Ollama request failed") from exc
+
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise OllamaError(502, "Ollama returned invalid JSON") from exc
+
+    if not isinstance(data, dict) or not isinstance(data.get("response"), str):
+        raise OllamaError(502, "Ollama response was missing generated text")
+    if not data["response"].strip():
+        raise OllamaError(502, "Ollama response was missing generated text")
+    return data["response"]
+
+
+def hiring_request():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return None
+    job_description = data.get("job_description")
+    model = data.get("model", DEFAULT_MODEL)
+    if not isinstance(job_description, str) or not job_description.strip():
+        return None
+    if not isinstance(model, str) or not model.strip():
+        return None
+    return job_description.strip(), model.strip()
+
 
 # Function to identify and highlight matching phrases between explanation and candidate data
 def highlight_matching_phrases(explanation, candidate):
@@ -182,13 +214,10 @@ def highlight_matching_phrases(explanation, candidate):
 # Basic endpoint that just forwards to Ollama
 @app.route('/api/basic_hiring', methods=['POST'])
 def basic_hiring():
-    data = request.json
-    
-    if not data or 'job_description' not in data:
-        return jsonify({"error": "Job description is required"}), 400
-    
-    job_description = data['job_description']
-    model = data.get('model', DEFAULT_MODEL)
+    inputs = hiring_request()
+    if inputs is None:
+        return jsonify({"error": "Provide a non-empty job_description and an optional non-empty model"}), 400
+    job_description, model = inputs
     
     # Load candidates
     candidates = load_candidates()
@@ -226,13 +255,10 @@ def basic_hiring():
 # Advanced endpoint with self-prompting, LIME explanations, and phrase matching
 @app.route('/api/advanced_hiring', methods=['POST'])
 def advanced_hiring():
-    data = request.json
-    
-    if not data or 'job_description' not in data:
-        return jsonify({"error": "Job description is required"}), 400
-    
-    job_description = data['job_description']
-    model = data.get('model', DEFAULT_MODEL)
+    inputs = hiring_request()
+    if inputs is None:
+        return jsonify({"error": "Provide a non-empty job_description and an optional non-empty model"}), 400
+    job_description, model = inputs
     
     # Load candidates
     candidates = load_candidates()
@@ -320,7 +346,7 @@ def advanced_hiring():
             }
         
         # Generate LIME explanation
-        lime_explainer = LimeTextExplainer(class_names=["Not Suitable", "Suitable"])
+        lime_explainer = LimeTextExplainer(class_names=["Not Suitable", "Suitable"], random_state=0)
         
         # Function for LIME to predict probabilities - this is a simplified approximation
         def predict_proba(texts):
@@ -387,8 +413,11 @@ def advanced_hiring():
                     "supports_hiring": weight > 0
                 })
                 
-        except Exception as e:
-            lime_explanation = [{"error": str(e)}]
+        except OllamaError:
+            raise
+        except Exception:
+            app.logger.exception("LIME explanation failed")
+            lime_explanation = [{"error": "Could not generate a LIME explanation"}]
         
         results.append({
             "candidate": candidate,
