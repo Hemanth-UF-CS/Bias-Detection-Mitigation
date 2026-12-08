@@ -4,10 +4,10 @@ const CandidateList = ({ candidates, selectedCandidate, setSelectedCandidate, mo
   // Function to determine candidate match status
   const getCandidateStatus = (candidate) => {
     if (mode === 'basic') {
-      // For basic mode, check if "yes" appears in the evaluation
-      const eva = candidate.evaluation.toLowerCase();
-      if (eva.includes('yes') && !eval.includes('no')) return 'match';
-      if (eva.includes('no')) return 'no-match';
+      const decision = candidate.evaluation.trim()
+        .match(/^(?:(?:decision|recommendation)\s*:\s*)?(yes|no)\b/i)?.[1].toLowerCase();
+      if (decision === 'yes') return 'match';
+      if (decision === 'no') return 'no-match';
       return 'maybe';
     } else {
       // For advanced mode, check the decision field
