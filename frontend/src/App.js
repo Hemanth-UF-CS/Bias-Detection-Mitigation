@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import axios from 'axios';
 import './App.css';
 
@@ -11,11 +11,12 @@ import LoadingSpinner from './components/LoadingSpinner';
 function App() {
   const [jobDescription, setJobDescription] = useState('');
   const [model, setModel] = useState('llama3.2');
-  const [results, setResults] = useState([]);
+  const [evaluation, setEvaluation] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [selectedCandidate, setSelectedCandidate] = useState(null);
-  const [mode, setMode] = useState('advanced'); // 'basic' or 'advanced'
+  const [mode, setMode] = useState('advanced');
+  const results = evaluation?.results ?? [];
 
   const handleSubmit = async () => {
     if (!jobDescription.trim()) {
@@ -25,6 +26,8 @@ function App() {
 
     setLoading(true);
     setError(null);
+    setEvaluation(null);
+    setSelectedCandidate(null);
     
     try {
       const endpoint = mode === 'basic' 
@@ -36,12 +39,10 @@ function App() {
         model: model
       });
       
-      setResults(response.data.results);
-      if (response.data.results.length > 0) {
-        setSelectedCandidate(response.data.results[0]);
-      }
+      const candidates = response.data.results;
+      setEvaluation({ mode, results: candidates });
+      setSelectedCandidate(candidates[0] ?? null);
     } catch (err) {
-      console.error('Error fetching data:', err);
       setError(`Error: ${err.response?.data?.error || err.message}`);
     } finally {
       setLoading(false);
@@ -116,7 +117,7 @@ function App() {
                 candidates={results}
                 selectedCandidate={selectedCandidate}
                 setSelectedCandidate={setSelectedCandidate}
-                mode={mode}
+                mode={evaluation.mode}
               />
             )}
           </div>
@@ -127,12 +128,14 @@ function App() {
             ) : selectedCandidate ? (
               <CandidateDetails 
                 candidate={selectedCandidate}
-                mode={mode}
+                mode={evaluation.mode}
               />
             ) : results.length > 0 ? (
               <div className="bg-white rounded-lg shadow-md p-6 text-center">
                 <p className="text-gray-500">Select a candidate to view details</p>
               </div>
+            ) : evaluation ? (
+              <p>No candidates returned for this evaluation.</p>
             ) : null}
           </div>
         </div>
