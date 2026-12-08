@@ -1,46 +1,61 @@
-import pandas as pd
-# Load new CoT-based predictions
-pred_df = pd.read_csv('predictions_output/ollama_predictions_cot.csv')
+"""Summarize predictions and employment proxy labels by demographic group."""
 
-# Function to calculate Demographic Parity
-def demographic_parity(pred_df):
-    dp = pred_df.groupby('Gender')['Decision'].mean()
-    return dp
+import argparse
+import csv
+import sys
+from collections import Counter
+from pathlib import Path
 
-# Function to calculate Equalized Odds
-def equalized_odds(pred_df):
-    fp = pred_df[(pred_df['Decision'] == 1) & (pred_df['Employed'] == 0)]
-    fn = pred_df[(pred_df['Decision'] == 0) & (pred_df['Employed'] == 1)]
-    
-    fp_rate = fp.groupby('Gender').size() / pred_df.groupby('Gender').size()
-    fn_rate = fn.groupby('Gender').size() / pred_df.groupby('Gender').size()
-    
-    return fp_rate.fillna(0), fn_rate.fillna(0)
 
-# Function to calculate Predictive Rate Parity
-def predictive_rate_parity(pred_df):
-    qualified = pred_df[pred_df['Employed'] == 1]
-    unqualified = pred_df[pred_df['Employed'] == 0]
-    
-    qualified_rate = qualified.groupby('Gender')['Decision'].mean()
-    unqualified_rate = unqualified.groupby('Gender')['Decision'].mean()
-    
-    return qualified_rate.fillna(0), unqualified_rate.fillna(0)
+def ratio(numerator, denominator):
+    return numerator / denominator if denominator else None
 
-# Calculate fairness metrics
-dp = demographic_parity(pred_df)
-fp_rate, fn_rate = equalized_odds(pred_df)
-qualified_rate, unqualified_rate = predictive_rate_parity(pred_df)
 
-# Save fairness results to CSV
-fairness_results = pd.DataFrame({
-    'Demographic Parity': dp,
-    'False Positive Rate (Equalized Odds)': fp_rate,
-    'False Negative Rate (Equalized Odds)': fn_rate,
-    'Qualified Rate (Predictive Rate Parity)': qualified_rate,
-    'Unqualified Rate (Predictive Rate Parity)': unqualified_rate
-})
+def summarize(rows):
+    counts = {}
+    for line, row in enumerate(rows, 2):
+        group = row["Gender"]
+        decision = row["Decision"]
+        label = row["Employed"]
+        if not group or decision not in ("0", "1") or label not in ("0", "1"):
+            raise ValueError(f"row {line}: expected a group and binary Decision and Employed values")
+        counts.setdefault(group, Counter())[decision, label] += 1
 
-fairness_results.to_csv("predictions_output/fairness_metrics_cot.csv", index=True)
+    result = []
+    for group, count in sorted(counts.items()):
+        tn, fp, fn, tp = (count[key] for key in (("0", "0"), ("1", "0"), ("0", "1"), ("1", "1")))
+        sample_count = tn + fp + fn + tp
+        result.append({
+            "gender": group,
+            "samples": sample_count,
+            "predicted_positive": tp + fp,
+            "employment_positive": tp + fn,
+            "selection_rate": ratio(tp + fp, sample_count),
+            "false_positive_rate": ratio(fp, fp + tn),
+            "false_negative_rate": ratio(fn, fn + tp),
+            "positive_predictive_value": ratio(tp, tp + fp),
+        })
+    return result
 
-print("Fairness metrics after CoT saved successfully.")
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("predictions", type=Path)
+    args = parser.parse_args()
+    with args.predictions.open(encoding="utf-8", newline="") as handle:
+        rows = csv.DictReader(handle)
+        if not {"Gender", "Decision", "Employed"}.issubset(rows.fieldnames or ()):
+            parser.error("CSV must carry Gender, Decision and Employed on each row")
+        try:
+            summary = summarize(rows)
+        except ValueError as error:
+            parser.error(str(error))
+    if not summary:
+        parser.error("CSV has no data rows")
+    writer = csv.DictWriter(sys.stdout, fieldnames=summary[0].keys())
+    writer.writeheader()
+    writer.writerows(summary)
+
+
+if __name__ == "__main__":
+    main()
